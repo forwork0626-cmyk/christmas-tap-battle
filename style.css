@@ -3,3 +3,6 @@
 .gift svg,.gift svg *{pointer-events:none}.gift{-webkit-tap-highlight-color:transparent;-webkit-user-select:none}#eligibility{color:#ffd28b;font-weight:700}#connection{font-size:13px;margin:6px 0}#eligibility:empty{display:none}
 
 .gift{touch-action:none;-webkit-touch-callout:none;overscroll-behavior:contain}.gift:active{transform:none}.gift svg{filter:none}
+
+/* Limit browser gestures only inside the game target. */
+.gift{touch-action:none; -webkit-touch-callout:none; user-select:none; -webkit-user-select:none;}

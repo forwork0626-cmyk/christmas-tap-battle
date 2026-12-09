@@ -1,4 +1,4 @@
-import {rpc} from './config.js?v=132';
+import {rpc} from './config.js?v=133';
 const $=id=>document.getElementById(id);let user,round,events=[],offset=0,phase='',busy=false,submitted=false,submitting=false,finished=false,lastPoll=0,nextSubmit=0,activeReady=false,lastSuccess=0,readyPending=false,connectionError=false;const msg=t=>$('message').textContent=t;const now=()=>performance.now()+offset;const key=()=>`ct-taps-${user.participant_id}-${round.round_id}`;
 function restore(){try{return JSON.parse(localStorage.getItem('ct-player'));}catch{return null}}
 function enter(u){user=u;try{localStorage.setItem('ct-player',JSON.stringify(u));}catch{}$('login').hidden=true;$('game').hidden=false;$('identity').textContent=`${u.english_name} · ${u.event_shift||u.shift} SESSION`;poll();}
@@ -12,17 +12,31 @@ async function result(){const r=await rpc('player_get_result',{p_token:user.toke
 let dirty=false,lastSave=0;
 function saveTaps(){if(!dirty||!user||!round?.round_id)return;try{localStorage.setItem(key(),JSON.stringify(events));dirty=false;lastSave=performance.now()}catch{}}
 function countTap(){if(phase!=='PLAYING'||$('tap').disabled||!round)return;const ms=Math.floor(now()-Date.parse(round.start_at));if(ms<0||ms>=round.duration_seconds*1000||events.length>=1500)return;events.push(Math.max(ms,events.length?events[events.length-1]:0));dirty=true;}
-// Touch events use a single path. Additional fingers are ignored until lifted.
+// Prefer Pointer Events; avoid persistent pointer capture or a permanent lock.
 const tap=$('tap');
-if('ontouchstart' in window || navigator.maxTouchPoints>0){
- tap.addEventListener('touchstart',e=>{if(e.cancelable)e.preventDefault();if(e.touches.length===1&&e.changedTouches.length===1)countTap()},{passive:false});
- tap.addEventListener('touchmove',e=>{if(e.cancelable)e.preventDefault()},{passive:false});
- tap.addEventListener('contextmenu',e=>e.preventDefault());
-}else{
- tap.addEventListener('mousedown',e=>{if(e.button===0){e.preventDefault();countTap()}});
-}
+let activePointer=null, activeSince=0, lastAccepted=-Infinity;
+const resetTouch=()=>{activePointer=null;activeSince=0};
+function acceptTap(){const t=performance.now();if(t-lastAccepted<18)return;lastAccepted=t;countTap()}
+if(window.PointerEvent){
+ tap.addEventListener('pointerdown',e=>{
+  if(e.pointerType==='mouse'&&e.button!==0)return;
+  if(e.cancelable)e.preventDefault();
+  if(activePointer!==null&&performance.now()-activeSince<350)return;
+  // Primary pointer is preferred; a stale lock must not block a new contact forever.
+  activePointer=e.pointerId;activeSince=performance.now();acceptTap();
+ },{passive:false});
+ const release=e=>{if(e.pointerId===activePointer)resetTouch()};
+ for(const name of ['pointerup','pointercancel','lostpointercapture'])window.addEventListener(name,release,true);
+}else if('ontouchstart' in window||navigator.maxTouchPoints>0){
+ tap.addEventListener('touchstart',e=>{if(e.cancelable)e.preventDefault();if(e.touches.length===1)acceptTap()},{passive:false});
+}else{tap.addEventListener('mousedown',e=>{if(e.button===0){e.preventDefault();acceptTap()}})}
+// Independent recovery when the browser consumes a multi-finger gesture.
+for(const name of ['touchend','touchcancel'])window.addEventListener(name,e=>{if(e.touches.length===0||name==='touchcancel')resetTouch()}, {capture:true,passive:true});
+for(const name of ['blur','focus','pagehide','pageshow'])window.addEventListener(name,resetTouch);
+document.addEventListener('visibilitychange',resetTouch);
+tap.addEventListener('contextmenu',e=>e.preventDefault());
 window.addEventListener('pagehide',saveTaps);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)saveTaps()});
-function tick(){if(user&&!finished){const t=now(),s=round;let p=s?.phase||'WAITING',left=30;if(s?.start_at&&!['REVEALED','CANCELLED','WAITING'].includes(p)){const start=Date.parse(s.start_at),end=Date.parse(s.end_at),deadline=Date.parse(s.submission_deadline);if(t<start){p='COUNTDOWN';left=(start-t)/1000}else if(t<end){p='PLAYING';left=(end-t)/1000}else{p=t<deadline?'COLLECTING':'REVIEW';left=0;if(s.round_type==='OFFICIAL'&&activeReady&&p==='COLLECTING'){if(!nextSubmit)nextSubmit=performance.now()+Math.random()*1800;submit();}}}if(phase!==p)saveTaps();phase=p;if(dirty){$('score').textContent=events.length;if(performance.now()-lastSave>=250)saveTaps()}$('connection').textContent=connectionError?'Connection interrupted · retrying':lastSuccess&&performance.now()-lastSuccess<6500?'Connected · 已連線':'Connecting…';$('eligibility').textContent=s?.round_type==='OFFICIAL'&&['COUNTDOWN','PLAYING','COLLECTING','REVIEW'].includes(p)&&!activeReady?'NOT ELIGIBLE · 未完成準備，無法參賽':activeReady?'READY ✓ · 已準備':'Press I’M READY before the game · 請先準備';$('phase').textContent=({WAITING:'WAITING FOR HOST',COUNTDOWN:'GET READY!',PLAYING:'GO! TAP! TAP! TAP!',COLLECTING:'TIME’S UP! Collecting scores',REVIEW:'WAITING FOR RESULTS',REVEALED:'RESULTS'})[p]||p;$('time').textContent=Math.max(0,left).toFixed(1);$('bar').style.width=`${Math.min(100,left/(s?.duration_seconds||30)*100)}%`;const disabled=p!=='PLAYING'||(s?.round_type==='OFFICIAL'&&!activeReady);if(tap.disabled!==disabled)tap.disabled=disabled;$('ready').hidden=!!s&&['COUNTDOWN','PLAYING','COLLECTING','REVIEW'].includes(p)&&s.round_type==='OFFICIAL';if(performance.now()-lastPoll>1800+Math.random()*600){lastPoll=performance.now();poll()}}requestAnimationFrame(tick)}
+function tick(){if(user&&!finished){const t=now(),s=round;let p=s?.phase||'WAITING',left=30;if(s?.start_at&&!['REVEALED','CANCELLED','WAITING'].includes(p)){const start=Date.parse(s.start_at),end=Date.parse(s.end_at),deadline=Date.parse(s.submission_deadline);if(t<start){p='COUNTDOWN';left=(start-t)/1000}else if(t<end){p='PLAYING';left=(end-t)/1000}else{p=t<deadline?'COLLECTING':'REVIEW';left=0;if(s.round_type==='OFFICIAL'&&activeReady&&p==='COLLECTING'){if(!nextSubmit)nextSubmit=performance.now()+Math.random()*1800;submit();}}}if(phase!==p){saveTaps();resetTouch();}phase=p;if(dirty){$('score').textContent=events.length;if(performance.now()-lastSave>=250)saveTaps()}$('connection').textContent=connectionError?'Connection interrupted · retrying':lastSuccess&&performance.now()-lastSuccess<6500?'Connected · 已連線':'Connecting…';$('eligibility').textContent=s?.round_type==='OFFICIAL'&&['COUNTDOWN','PLAYING','COLLECTING','REVIEW'].includes(p)&&!activeReady?'NOT ELIGIBLE · 未完成準備，無法參賽':activeReady?'READY ✓ · 已準備':'Press I’M READY before the game · 請先準備';$('phase').textContent=({WAITING:'WAITING FOR HOST',COUNTDOWN:'GET READY!',PLAYING:'GO! TAP! TAP! TAP!',COLLECTING:'TIME’S UP! Collecting scores',REVIEW:'WAITING FOR RESULTS',REVEALED:'RESULTS'})[p]||p;$('time').textContent=Math.max(0,left).toFixed(1);$('bar').style.width=`${Math.min(100,left/(s?.duration_seconds||30)*100)}%`;const disabled=p!=='PLAYING'||(s?.round_type==='OFFICIAL'&&!activeReady);if(tap.disabled!==disabled)tap.disabled=disabled;$('ready').hidden=!!s&&['COUNTDOWN','PLAYING','COLLECTING','REVIEW'].includes(p)&&s.round_type==='OFFICIAL';if(performance.now()-lastPoll>1800+Math.random()*600){lastPoll=performance.now();poll()}}requestAnimationFrame(tick)}
 setInterval(()=>{if(finished)poll()},3000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});window.addEventListener('online',()=>poll());
 const previous=restore();if(previous?.token)enter(previous);requestAnimationFrame(tick);
